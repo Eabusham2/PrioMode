@@ -75,11 +75,16 @@ static BOOL CALLBACK enum_windows_cb(HWND hwnd, LPARAM lp)
     DWORD pid = 0;
     LONG ex;
     if (!IsWindowVisible(hwnd)) return TRUE;
+    GetWindowThreadProcessId(hwnd, &pid);
+    /* Skip our own windows: GetWindowTextLength SENDS WM_GETTEXTLENGTH to
+     * windows of this process, and the GUI thread can be blocked waiting for
+     * this worker in engine_stop() -> deadlock, frozen white window. GameMode
+     * is hard-protected anyway, so its windows don't matter here. */
+    if (pid == GetCurrentProcessId()) return TRUE;
     if (GetWindow(hwnd, GW_OWNER) != NULL) return TRUE;     /* top-level only */
     ex = GetWindowLongA(hwnd, GWL_EXSTYLE);
     if (ex & WS_EX_TOOLWINDOW) return TRUE;                  /* tray/util windows */
     if (GetWindowTextLengthA(hwnd) == 0) return TRUE;        /* no title bar */
-    GetWindowThreadProcessId(hwnd, &pid);
     if (pid) pidset_add(set, pid);
     return TRUE;
 }

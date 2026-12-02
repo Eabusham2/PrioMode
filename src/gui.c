@@ -470,9 +470,12 @@ static void build_ui(void)
 
     /* header (always visible) */
     {
-        HWND title = mk("STATIC", "\xF0\x9F\x8E\xAE  GameMode", SS_LEFT, 15, 12, 320, 26, -1);
+        /* WS_VISIBLE: these sit outside every page, so show_page() never
+         * shows them. Plain ASCII title - UTF-8 emoji bytes through the ANSI
+         * API render as mojibake on a non-UTF-8 code page. */
+        HWND title = mk("STATIC", "GameMode", SS_LEFT | WS_VISIBLE, 15, 12, 320, 26, -1);
         SendMessageA(title, WM_SETFONT, (WPARAM)g_font_big, TRUE);
-        h_status = mk("STATIC", "OFF", SS_RIGHT, CLIENT_W - 180, 14, 160, 24, IDC_STATUS);
+        h_status = mk("STATIC", "OFF", SS_RIGHT | WS_VISIBLE, CLIENT_W - 180, 14, 160, 24, IDC_STATUS);
         SendMessageA(h_status, WM_SETFONT, (WPARAM)g_font_status, TRUE);
     }
 
@@ -1164,7 +1167,11 @@ int APIENTRY WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show)
     r.left = 0; r.top = 0; r.right = CLIENT_W; r.bottom = CLIENT_H;
     AdjustWindowRect(&r, style, FALSE);
 
-    hwnd = CreateWindowExA(0, wc.lpszClassName, APP_TITLE, style,
+    /* Name the main class explicitly: wc was just reused to register the
+     * picker, so wc.lpszClassName is "GameModePicker" here. Creating the main
+     * window from it gave it PickerProc - no WM_CREATE/build_ui, i.e. a blank
+     * white window that also ignored the single-instance FindWindow lookup. */
+    hwnd = CreateWindowExA(0, APP_WNDCLASS, APP_TITLE, style,
                            CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top,
                            NULL, NULL, hInst, NULL);

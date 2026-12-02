@@ -22,7 +22,7 @@
 
 #define APP_NAME      "GameMode"
 #define APP_TITLE     "GameMode - System Optimizer"
-#define APP_VERSION   "3.1.0"
+#define APP_VERSION   "3.1.1"
 
 /* ------------------------------------------------------------------ modes */
 enum {
