@@ -5,6 +5,8 @@
  *     programs, installed-game discovery) join the hard-protected tier, and
  *     programs with a saved priority rule are kept unless blacklisted. Nuclear
  *     mode's "keeps detected games" now covers games you are not looking at.
+ *   - "Itself" means its own process, its ancestors and its descendants, no
+ *     longer every child of an ancestor (see proclist_mark_self).
  *   - Log text says PrioMode instead of GameMode.
  *
  * Detection pipeline (per process), in order:
@@ -172,7 +174,13 @@ static int proclist_capture(ProcList *pl)
     return pl->count;
 }
 
-/* Mark GameMode's own pid, its ancestors and all its descendants. */
+/* Mark GameMode's own pid, its ancestors and all its descendants.
+ *
+ * PrioMode fix: descendants are followed from GameMode's own pid only.
+ * GameMode marked its ancestors first and then followed children of every
+ * marked process, so every child of an ancestor was protected too - when
+ * started from Explorer, that was every program Explorer had started, and
+ * game mode could not close any of them. */
 static void proclist_mark_self(ProcList *pl)
 {
     DWORD self = GetCurrentProcessId();
@@ -181,18 +189,7 @@ static void proclist_mark_self(ProcList *pl)
     for (i = 0; i < pl->count; ++i)
         if (pl->items[i].pid == self) { pl->items[i].self = 1; idx_self = i; }
 
-    if (idx_self >= 0) {
-        DWORD cur = pl->items[idx_self].ppid;
-        int guard = 0;
-        while (cur != 0 && guard++ < 64) {
-            int found = -1, j;
-            for (j = 0; j < pl->count; ++j)
-                if (pl->items[j].pid == cur) { found = j; break; }
-            if (found < 0) break;
-            pl->items[found].self = 1;
-            cur = pl->items[found].ppid;
-        }
-    }
+    /* descendants: children of self, their children, ... */
     do {
         changed = 0;
         for (i = 0; i < pl->count; ++i) {
@@ -207,6 +204,20 @@ static void proclist_mark_self(ProcList *pl)
             }
         }
     } while (changed);
+
+    /* ancestors: parent, grandparent, ... (not their other children) */
+    if (idx_self >= 0) {
+        DWORD cur = pl->items[idx_self].ppid;
+        int guard = 0;
+        while (cur != 0 && guard++ < 64) {
+            int found = -1, j;
+            for (j = 0; j < pl->count; ++j)
+                if (pl->items[j].pid == cur) { found = j; break; }
+            if (found < 0) break;
+            pl->items[found].self = 1;
+            cur = pl->items[found].ppid;
+        }
+    }
 }
 
 /* ----------------------------------------------------- decision logic */
