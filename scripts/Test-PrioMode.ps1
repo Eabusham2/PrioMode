@@ -64,11 +64,14 @@ Count=0
         '{"PollSeconds":5,"StartMinimized":true,"ReapplyContinuously":true}')
 
     $smokePath = Join-Path $OutputDirectory 'ui-smoke.json'
+    $env:PRIOMODE_SCREENSHOTS = Join-Path $OutputDirectory 'screens'
     Invoke-AppCommand $app @('--smoke-test', ('"{0}"' -f $smokePath)) 90
+    Remove-Item env:PRIOMODE_SCREENSHOTS
     Assert-True (Test-Path $smokePath) 'The smoke test did not write its report.'
     $smoke = Get-Content $smokePath -Raw | ConvertFrom-Json
     Assert-True ($smoke.passed -eq $true) "The native UI smoke test failed: $(Get-Content $smokePath -Raw)"
     Assert-True ($smoke.tabs -eq 7) 'Expected 7 tabs.'
+    Assert-True ($smoke.screenshots -eq 9) "Expected 9 screenshots, got $($smoke.screenshots)."
     $checks.nativeUiSmoke = $true
     Assert-True ($smoke.imported_rules -eq 1) 'Task Priority Memory rules were not imported.'
     $rules = Get-Content (Join-Path $env:PRIOMODE_CONFIG_DIR 'rules.json') -Raw | ConvertFrom-Json

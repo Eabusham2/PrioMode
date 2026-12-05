@@ -60,6 +60,82 @@ std::string jsonText(const std::wstring& text) {
 
 std::uint64_t g_benchmarkTicks = 0, g_benchmarkCpu = 0;
 
+// Save what a window looks like as a 24-bit BMP (for CI screenshots).
+bool saveWindowBitmap(HWND window, const std::wstring& path) {
+    RECT rect{};
+    GetWindowRect(window, &rect);
+    const int width = rect.right - rect.left, height = rect.bottom - rect.top;
+    if (width <= 0 || height <= 0) return false;
+    HDC screen = GetDC(nullptr);
+    HDC dc = CreateCompatibleDC(screen);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = height;   // bottom-up, as BMP files store it
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 24;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    bool ok = false;
+    if (bitmap && bits) {
+        HGDIOBJ previous = SelectObject(dc, bitmap);
+        ok = PrintWindow(window, dc, 2 /* PW_RENDERFULLCONTENT */) != FALSE;
+        GdiFlush();
+        SelectObject(dc, previous);
+        const DWORD stride = ((static_cast<DWORD>(width) * 3 + 3) & ~3u);
+        const DWORD imageSize = stride * static_cast<DWORD>(height);
+        BITMAPFILEHEADER file{};
+        file.bfType = 0x4D42;
+        file.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+        file.bfSize = file.bfOffBits + imageSize;
+        std::string data(reinterpret_cast<const char*>(&file), sizeof(file));
+        info.bmiHeader.biSizeImage = imageSize;
+        data.append(reinterpret_cast<const char*>(&info.bmiHeader), sizeof(info.bmiHeader));
+        data.append(static_cast<const char*>(bits), imageSize);
+        ok = ok && writeReport(path, data);
+    }
+    if (bitmap) DeleteObject(bitmap);
+    DeleteDC(dc);
+    ReleaseDC(nullptr, screen);
+    return ok;
+}
+
+// PRIOMODE_SCREENSHOTS=<folder>: show the window and save every tab, the
+// rule editor and the program picker, so CI can show what the UI looks like.
+int captureScreens(HWND host, HWND tab) {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"PRIOMODE_SCREENSHOTS", folder, MAX_PATH) || !tab) return 0;
+    CreateDirectoryW(folder, nullptr);
+    int saved = 0;
+    ShowWindow(host, SW_SHOWNORMAL);
+    SetWindowPos(host, HWND_TOP, 40, 40, 0, 0, SWP_NOSIZE);
+    pump(400);
+    const int count = static_cast<int>(SendMessageW(tab, TCM_GETITEMCOUNT, 0, 0));
+    for (int i = 0; i < count; ++i) {
+        SendMessageW(tab, TCM_SETCURSEL, static_cast<WPARAM>(i), 0);
+        NMHDR change{};
+        change.hwndFrom = tab;
+        change.idFrom = static_cast<UINT_PTR>(GetDlgCtrlID(tab));
+        change.code = static_cast<UINT>(TCN_SELCHANGE);
+        SendMessageW(host, WM_NOTIFY, change.idFrom, reinterpret_cast<LPARAM>(&change));
+        pump(500);
+        if (saveWindowBitmap(host, std::wstring(folder) + L"\\tab-" + std::to_wstring(i) + L".bmp")) ++saved;
+    }
+    pm::rules::edit(host, L"chrome");
+    pump(400);
+    if (pm::rules::editor() && saveWindowBitmap(pm::rules::editor(), std::wstring(folder) + L"\\rule-editor.bmp")) ++saved;
+    pm::rules::closeEditor();
+    if (pm::games::openPicker()) {
+        pump(400);
+        if (pm_modal_window() && saveWindowBitmap(pm_modal_window(), std::wstring(folder) + L"\\process-picker.bmp")) ++saved;
+        pm::games::closePicker();
+    }
+    SendMessageW(tab, TCM_SETCURSEL, 0, 0);
+    ShowWindow(host, SW_HIDE);
+    return saved;
+}
+
 }  // namespace
 
 extern "C" int pm_smoke_test(HWND host, HWND tab, const wchar_t* reportPath) {
@@ -144,6 +220,8 @@ extern "C" int pm_smoke_test(HWND host, HWND tab, const wchar_t* reportPath) {
     const bool trayMenu = menu != nullptr;
     DestroyMenu(menu);
 
+    const int screenshots = captureScreens(host, tab);
+
     const bool passed = windowCreated && tabs == 7 && pagesCreated && scanned && catalogListed && searchWorks &&
         customAdded && gameProtected && customRemoved && unrelatedNotProtected && catalogGameProtected &&
         pickerOpened && pickerClosed && ruleSaved && ruleListed && ruleProtected && ruleRemoved &&
@@ -168,6 +246,7 @@ extern "C" int pm_smoke_test(HWND host, HWND tab, const wchar_t* reportPath) {
          << "  \"rule_removed\": " << flag(ruleRemoved) << ",\n"
          << "  \"rule_editor\": " << flag(editorOpened && editorClosed) << ",\n"
          << "  \"tray_window_menu\": " << flag(trayMenu) << ",\n"
+         << "  \"screenshots\": " << screenshots << ",\n"
          << "  \"imported_rules\": " << importedRules << ",\n"
          << "  \"imported_custom_programs\": " << customPrograms << ",\n"
          << "  \"import_note\": " << jsonText(state.importNote) << "\n}\n";

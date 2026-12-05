@@ -73,6 +73,7 @@ jobs:
             test-output/*.md
             test-output/**/*.ini
             test-output/**/rules.json
+            test-output/screens/*.bmp
             build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
           retention-days: 14
