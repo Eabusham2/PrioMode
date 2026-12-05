@@ -80,11 +80,26 @@ bool saveWindowBitmap(HWND window, const std::wstring& path) {
     bool ok = false;
     if (bitmap && bits) {
         HGDIOBJ previous = SelectObject(dc, bitmap);
-        ok = PrintWindow(window, dc, 2 /* PW_RENDERFULLCONTENT */) != FALSE;
-        GdiFlush();
-        SelectObject(dc, previous);
         const DWORD stride = ((static_cast<DWORD>(width) * 3 + 3) & ~3u);
         const DWORD imageSize = stride * static_cast<DWORD>(height);
+        auto blank = [&] {
+            GdiFlush();
+            const auto* p = static_cast<const unsigned char*>(bits);
+            for (DWORD i = 0; i < imageSize; i += 97) if (p[i]) return false;
+            return true;
+        };
+        // WM_PRINT rendering first; a VM without DWM composition can return a
+        // black image, so then copy the on-screen pixels instead.
+        ok = PrintWindow(window, dc, 0) != FALSE;
+        if (!ok || blank()) {
+            SetForegroundWindow(window);
+            BringWindowToTop(window);
+            RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_FRAME);
+            pump(200);
+            ok = BitBlt(dc, 0, 0, width, height, screen, rect.left, rect.top, SRCCOPY | CAPTUREBLT) != FALSE;
+        }
+        GdiFlush();
+        SelectObject(dc, previous);
         BITMAPFILEHEADER file{};
         file.bfType = 0x4D42;
         file.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
