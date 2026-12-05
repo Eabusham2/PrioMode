@@ -1,0 +1,125 @@
+name: Windows build, test, and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: priomode-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Build and verify Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Set release version
+        id: version
+        run: |
+          $version = "1.0.$env:GITHUB_RUN_NUMBER"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "PM_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Configure static native build
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DPM_VERSION=$env:PM_VERSION" -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Unit tests and real process tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Windows integration (import, UI smoke, single instance, tray, startup task, end to end)
+        run: ./scripts/Test-PrioMode.ps1 -Executable ./build/Release/PrioMode.exe -Helper ./build/Release/backend_helper.exe
+      - name: Measure idle footprint
+        run: ./scripts/Measure-Footprint.ps1 -Executable ./build/Release/PrioMode.exe -SampleSeconds 40
+      - name: Package
+        run: |
+          New-Item -ItemType Directory dist -Force | Out-Null
+          Copy-Item ./build/Release/PrioMode.exe "./dist/PrioMode-$env:PM_VERSION-windows-x64.exe"
+          Copy-Item ./test-output/footprint.json, ./test-output/FOOTPRINT.md, ./test-output/ui-smoke.json, ./test-output/windows-integration.json ./dist/
+          Copy-Item ./LICENSE ./dist/LICENSE.txt
+          $hashes = Get-ChildItem ./dist -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $hashes | Set-Content ./dist/SHA256SUMS.txt -Encoding ascii
+          Get-Content ./dist/FOOTPRINT.md | Add-Content $env:GITHUB_STEP_SUMMARY
+      - name: Upload verified build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-windows-release
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve test diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-test-diagnostics
+          path: |
+            test-output/*.json
+            test-output/*.md
+            test-output/**/*.ini
+            test-output/**/rules.json
+            build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  release:
+    name: Publish validated release
+    needs: windows
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: windows-2022
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download only the successful build's assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-windows-release
+          path: dist
+      - name: Publish version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.windows.outputs.version }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          Set-Location dist
+          foreach ($line in @(Get-Content ./SHA256SUMS.txt)) {
+            if ($line -notmatch '^([a-f0-9]{64})  (.+)$') { throw "Invalid checksum entry: $line" }
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Matches[2]).Hash.ToLowerInvariant()
+            if ($actual -ne $Matches[1]) { throw "SHA-256 mismatch: $($Matches[2])" }
+          }
+          $tag = "v$env:RELEASE_VERSION"
+          $notes = @(
+            'PrioMode: GameMode, MaxPrioGames and Task Priority Memory in one native Windows x64 app.',
+            '',
+            ('Built from commit `{0}`. Unit tests, real priority/affinity tests on disposable helper processes, game mode protection tests, the UI smoke test, settings import from all three apps, single instance, tray start, the startup task and an end-to-end run all passed before publication.' -f $env:RELEASE_COMMIT),
+            '',
+            'The binary is unsigned. Windows may show an unknown-publisher/SmartScreen prompt. It asks for administrator rights to close programs and set priorities.',
+            '',
+            (Get-Content ./FOOTPRINT.md -Raw)
+          ) -join "`n"
+          $notes | Set-Content ../release-notes.md -Encoding utf8
+          $assets = @(Get-ChildItem -File | ForEach-Object { $_.FullName })
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { Write-Host "Release $tag already exists; keeping it."; exit 0 }
+          gh release create $tag @assets --target $env:RELEASE_COMMIT --title "PrioMode $env:RELEASE_VERSION" --notes-file ../release-notes.md --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }
