@@ -49,6 +49,9 @@ function Start-Helper {
     $eventName = "Local\PrioMode.E2E.$Name.$PID"
     $event = [System.Threading.EventWaitHandle]::new($false, [System.Threading.EventResetMode]::ManualReset, $eventName)
     $process = Start-Process -FilePath $exe -ArgumentList @(('"{0}"' -f $eventName)) -PassThru -WindowStyle Hidden
+    # A child inherits Below normal/Idle from its parent (CI runners use Below
+    # normal); start from Normal so every change the test sees is PrioMode's.
+    $process.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
     [pscustomobject]@{ Name = $Name; Path = $exe; Event = $event; Process = $process }
 }
 

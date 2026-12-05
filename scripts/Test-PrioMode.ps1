@@ -128,6 +128,7 @@ Count=0
     $victim = Start-Helper $Helper $e2e 'PrioKillMe'
     $ruled = Start-Helper $Helper $e2e 'PrioRuled'
     $helpers = @($game, $victim, $ruled)
+    foreach ($h in $helpers) { Assert-True ((Get-Priority $h.Process) -eq 'Normal') "Helper $($h.Name) did not start at Normal." }
     $gamePath = (Get-Process -Id $game.Process.Id).Path
     # Game mode: Smart, heuristics and presets off, so it only closes the blacklist
     # (a VM's own programs are left alone). Both helpers are blacklisted; the
