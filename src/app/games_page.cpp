@@ -349,7 +349,7 @@ void paint(HDC dc) {
     SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
     const unsigned count = app().snapshot.realtimeCount;
     const std::wstring summary = std::to_wstring(count) + (count == 1 ? L" process" : L" processes") +
-        L" at Realtime  ·  Recognized games and programs you add get Realtime priority on every CPU while they run.";
+        L" at Realtime  ·  Recognized games and programs you add run at Realtime on every CPU.";
     RECT top{4, 6, g.width - 4, 28};
     DrawTextW(dc, summary.c_str(), -1, &top, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
